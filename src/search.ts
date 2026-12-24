@@ -19,7 +19,7 @@ export async function searchTopic(topic: string): Promise<SearchResult[]> {
 
   try {
     const response = await axios.post(
-      "https://api.tavily.com/search",
+      `${process.env.TAVILY_API_BASE || "https://api.tavily.com"}/search`,
       {
         api_key: config.tavilyApiKey,
         query: `${topic} վերջին նորություններ և հետաքրքիր փաստեր`,
@@ -28,7 +28,7 @@ export async function searchTopic(topic: string): Promise<SearchResult[]> {
         include_answer: false,
         days: 7, // վերջին մեկ շաբաթվա նյութեր, որտեղ հնարավոր է
       },
-      { timeout: 20000 }
+      { timeout: 8000 }
     );
 
     const results = (response.data?.results || []) as any[];

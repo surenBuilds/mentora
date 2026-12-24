@@ -1,42 +1,5 @@
-import axios from "axios";
-import { config } from "./config";
+import { callGemini } from "./gemini";
 import { SearchResult } from "./search";
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function callGemini(prompt: string): Promise<string> {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${config.geminiModel}:generateContent?key=${config.geminiApiKey}`;
-  const maxAttempts = 4;
-
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    try {
-      const response = await axios.post(
-        url,
-        { contents: [{ parts: [{ text: prompt }] }] },
-        { timeout: 45000 }
-      );
-      const text =
-        response.data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-      return text || "";
-    } catch (err: any) {
-      const status = err?.response?.status;
-      const isRetryable = status === 429 || status === 503;
-      const isTimeout = err?.code === "ECONNABORTED";
-      if ((isRetryable || isTimeout) && attempt < maxAttempts) {
-        const backoffMs = attempt * 5000; // 5s, 10s
-        console.warn(
-          `Gemini ${isRetryable ? status : "timeout"}, կրկին փորձ ${attempt}/${maxAttempts} ${backoffMs}ms հետո...`
-        );
-        await sleep(backoffMs);
-        continue;
-      }
-      throw err;
-    }
-  }
-  return "";
-}
 
 /**
  * Կանչում է Gemini API-ն՝ տրված թեմայի և որոնման արդյունքների հիման վրա
@@ -82,10 +45,16 @@ ${sourcesContext}Գրիր Հայերենով ընդարձակ, կառուցվա�
 ${sourcesContext}Այս նյութերի հիման վրա գրիր Հայերենով 2-4 կարճ, կոնկրետ ու օգտակար կետ (bullet point), որոնք իրականում նոր բան են սովորեցնում, ոչ թե ընդհանուր խոսք։ Յուրաքանչյուր կետը պիտի լինի 1-2 նախադասություն։ Եթե տեղին է, կետի վերջում կարող ես նշել աղբյուրի [1], [2] և այլն համարանիշը փակագծերում։ Մի գրիր ներածություն կամ եզրափակում, միայն bullet կետերը՝ "•" նշանով սկսած։`;
 
   try {
-    const text = await callGemini(prompt);
+    const text = await callGemini(
+      depth === "detailed"
+        ? `${prompt}\n\nԱմենավերջում, նոր տողից, գրիր «ՀԱՐՑ:» և մեկ կարճ բաց հարց, որը ստուգում է նյութի հասկացումը։`
+        : prompt
+    );
     return text || "(չհաջողվեց գեներացնել ամփոփում այս թեմայի համար)";
   } catch (err: any) {
-    console.error(`Gemini սխալ (${topic}):`, err?.response?.data || err.message);
+    console.error(`Gemini սխալ (${topic}):`, err.message);
+    // /now հոսքում սխալի տեքստի վրա quiz չպետք է կազմվի
+    if (depth === "detailed") throw err;
     return "(տեխնիկական խնդիր՝ այս թեման այսօր բաց թողնվեց)";
   }
 }

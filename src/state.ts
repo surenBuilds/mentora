@@ -29,7 +29,12 @@ const STATE_KEY = "mentora:state";
 
 let redis: Redis | null = null;
 if (REDIS_URL) {
-  redis = new Redis(REDIS_URL, { maxRetriesPerRequest: 2, lazyConnect: true });
+  redis = new Redis(REDIS_URL, {
+    maxRetriesPerRequest: 1,
+    enableOfflineQueue: false, // անջատված Redis-ը չի դանդաղեցնում պատասխանները
+    connectTimeout: 3000,
+    commandTimeout: 3000,
+  });
   redis.on("error", (err) => console.error("Redis սխալ:", err.message));
 }
 
@@ -43,38 +48,53 @@ function defaultState(): State {
   };
 }
 
-/**
- * Բեռնում է state-ը Redis-ից։ Եթե Redis հասանելի չէ կամ դատարկ է,
- * վերադարձնում է լռելյայն արժեքները (env փոփոխականներից)։
- */
+// cold start-ի ժամանակ միացմանը տալիս ենք մինչև 2վ, հետո այլևս չենք սպասում
+const bootDeadline = Date.now() + 2000;
+async function waitForBoot(): Promise<void> {
+  while (redis && redis.status !== "ready" && Date.now() < bootDeadline) {
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+
+// Վերջին հայտնի state-ը. օգտագործվում է, երբ Redis-ը հասանելի չէ
+let memory: State | null = null;
+// Ճշմարիտ է, երբ Redis-ից կարդալ հաջողվել է. այլապես չենք գրում, որ պահված տվյալները չվերագրվեն
+let synced = false;
+
 export async function loadState(): Promise<State> {
   const fallback = defaultState();
-  if (!redis) return fallback;
+  if (!redis) return structuredClone(memory || fallback);
 
+  await waitForBoot();
   try {
-    if (redis.status === "wait") await redis.connect();
     const raw = await redis.get(STATE_KEY);
-    if (!raw) return fallback;
+    synced = true;
+    if (!raw) return structuredClone(memory || fallback);
     const parsed = JSON.parse(raw) as Partial<State>;
-    return {
+    memory = {
       ...fallback,
       ...parsed,
       knowledgeMap: parsed.knowledgeMap || {},
       session: parsed.session || { status: "idle" },
     };
   } catch (err: any) {
-    console.error("State բեռնման սխալ, օգտագործում ենք լռելյայն արժեքները:", err.message);
-    return fallback;
+    synced = false;
+    console.error("State բեռնման սխալ, օգտագործում ենք հիշողության պատճենը:", err.message);
   }
+  return structuredClone(memory || fallback);
 }
 
 export async function saveState(state: State): Promise<void> {
+  memory = structuredClone(state);
   if (!redis) {
     console.warn("REDIS_URL սահմանված չէ. փոփոխությունները չեն պահպանվի restart-ից հետո։");
     return;
   }
+  if (!synced) {
+    console.warn("Redis-ը հասանելի չէ. state-ը պահվում է միայն հիշողության մեջ։");
+    return;
+  }
   try {
-    if (redis.status === "wait") await redis.connect();
     await redis.set(STATE_KEY, JSON.stringify(state));
   } catch (err: any) {
     console.error("State պահպանման սխալ:", err.message);

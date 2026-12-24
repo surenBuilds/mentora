@@ -1,41 +1,8 @@
-import axios from "axios";
-import { config } from "./config";
+import { callGemini } from "./gemini";
 import { TopicKnowledge } from "./state";
 
 // Spaced repetition ինտերվալներ (օրերով)՝ ըստ մակարդակի. level 0 → 1 օր հետո կրկնել, ..., level 5+ → 60 օր
 const INTERVALS_DAYS = [1, 2, 4, 7, 14, 30, 60];
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function callGemini(prompt: string): Promise<string> {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${config.geminiModel}:generateContent?key=${config.geminiApiKey}`;
-  const maxAttempts = 4;
-
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    try {
-      const response = await axios.post(
-        url,
-        { contents: [{ parts: [{ text: prompt }] }] },
-        { timeout: 45000 }
-      );
-      const text =
-        response.data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-      return text || "";
-    } catch (err: any) {
-      const status = err?.response?.status;
-      const isRetryable = status === 429 || status === 503;
-      const isTimeout = err?.code === "ECONNABORTED";
-      if ((isRetryable || isTimeout) && attempt < maxAttempts) {
-        await sleep(attempt * 5000);
-        continue;
-      }
-      throw err;
-    }
-  }
-  return "";
-}
 
 /**
  * Գեներացնում է 1 կարճ, կոնկրետ ստուգիչ հարց՝ հենց ներկայացված ամփոփման հիման վրա
@@ -55,7 +22,7 @@ ${summary}
     const text = await callGemini(prompt);
     return text || `Ի՞նչն ամենակարևորն էր, որ սովորեցիր «${topic}» թեմայից։`;
   } catch (err: any) {
-    console.error(`Quiz գեներացման սխալ (${topic}):`, err?.response?.data || err.message);
+    console.error(`Quiz գեներացման սխալ (${topic}):`, err.message);
     return `Ի՞նչն ամենակարևորն էր, որ սովորեցիր «${topic}» թեմայից։`;
   }
 }
@@ -104,11 +71,8 @@ ${userAnswer}
     const feedback = feedbackMatch?.[1]?.trim() || text || "Շնորհակալ եմ պատասխանի համար։";
     return { verdict, feedback };
   } catch (err: any) {
-    console.error(`Գնահատման սխալ (${topic}):`, err?.response?.data || err.message);
-    return {
-      verdict: "partial",
-      feedback: "(տեխնիկական խնդրի պատճառով չկարողացա ամբողջությամբ գնահատել պատասխանդ, բայց շարունակենք)",
-    };
+    console.error(`Գնահատման սխալ (${topic}):`, err.message);
+    throw err; // session-ը մնում է, օգտատերը կարող է կրկին ուղարկել պատասխանը
   }
 }
 

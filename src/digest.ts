@@ -54,7 +54,7 @@ export async function sendDigest(state: State): Promise<void> {
 
   const digest = await buildDigest(state);
   const chunks = digest.match(/[\s\S]{1,3900}/g) || [digest];
-  const url = `https://api.telegram.org/bot${config.telegramBotToken}/sendMessage`;
+  const url = `${process.env.TELEGRAM_API_ROOT || "https://api.telegram.org"}/bot${config.telegramBotToken}/sendMessage`;
 
   for (const chunk of chunks) {
     try {
